@@ -9,47 +9,10 @@ const server = http.createServer(app);
 
 const io = new Server(server, {
   cors: {
-    origin: "https://chat-app-mern-iota-liart.vercel.app/", // frontend URL
+    origin: "https://chat-app-mern-iota-liart.vercel.app", // frontend URL
     methods: ["GET", "POST"]
   }
 });
-
-// store online users
-// const users = {};
-
-// io.on("connection", (socket) => {
-//   console.log("User connected:", socket.id);
-
-//   // give each user a temporary name
-//   users[socket.id] = `User-${socket.id.substring(0, 4)}`;
-  
-//   // notify all clients
-//   io.emit("updateUsers", Object.values(users));
-
-  // handle messages
-//  socket.on("sendMessage", (text) => {
-//   const message = { user: users[socket.id], text };
-//   console.log("Message:", message);
-//   io.emit("receiveMessage", message);
-// });
-
-// socket.on("setUsername", (name) => {
-//   socket.username = name;
-//   users[socket.id] = name;            // ✅ update users map
-//   io.emit("updateUsers", Object.values(users)); // ✅ send updated list
-// });
-
-
-// socket.on("sendMessage", (text) => {
-//   const msg = {
-//     user: socket.username,
-//     text,
-//     timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-//     delivered: true,
-//     seen: false,
-//   };
-//   io.emit("receiveMessage", msg);
-// });
 
 // map usernames to socket IDs
 const users = {}; // { socket.id: username }
@@ -66,19 +29,50 @@ io.on("connection", (socket) => {
     io.emit("updateUsers", Object.values(users));
   });
 
-  // ✅ private message
+  // ✅ private message with delivered status
   socket.on("sendMessage", ({ text, to }) => {
     const msg = {
+      id: Date.now(), // simple message ID
       user: socket.username,
       text,
       to,
       timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      delivered: false,
+      seen: false,
     };
 
     if (to && userSockets[to]) {
-      // send only to selected recipient
+      // mark as delivered ✔
+      msg.delivered = true;
+
+      // send to recipient
       io.to(userSockets[to]).emit("receiveMessage", msg);
-      socket.emit("receiveMessage", msg); // also show sender’s own copy
+
+      // send sender’s own copy
+      socket.emit("receiveMessage", msg);
+    }
+  });
+
+  // ✅ seen status (✔✔ blue like WhatsApp)
+  socket.on("messageSeen", ({ messageId, from }) => {
+    if (from && userSockets[from]) {
+      io.to(userSockets[from]).emit("messageSeenUpdate", {
+        messageId,
+        seen: true
+      });
+    }
+  });
+
+  // ✅ typing indicator
+  socket.on("typing", ({ to }) => {
+    if (to && userSockets[to]) {
+      io.to(userSockets[to]).emit("typing", { from: socket.username });
+    }
+  });
+
+  socket.on("stopTyping", ({ to }) => {
+    if (to && userSockets[to]) {
+      io.to(userSockets[to]).emit("stopTyping", { from: socket.username });
     }
   });
 
@@ -90,6 +84,7 @@ io.on("connection", (socket) => {
 });
 
 
-server.listen(5000, () => {
-  console.log("🚀 Server running on http://localhost:5000");
+
+server.listen(4000, () => {
+  console.log("🚀 Server running on http://localhost:4000");
 });

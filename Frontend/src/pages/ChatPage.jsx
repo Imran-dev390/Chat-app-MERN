@@ -1,36 +1,8 @@
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// src/ChatPage.jsx
-
 import React, { useState, useEffect } from "react";
-import { motion } from "framer-motion"; // for animations
-import { io } from "socket.io-client";
+import { motion } from "framer-motion";
+import io from "socket.io-client";
 
-const socket = io("http://localhost:5000"); // adjust for your backend
+const socket = io("http://localhost:4000"); // backend URL
 
 const ChatPage = () => {
   const [message, setMessage] = useState("");
@@ -39,7 +11,7 @@ const ChatPage = () => {
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [username, setUsername] = useState("");
   const [isSet, setIsSet] = useState(false);
-const [selectedUser, setSelectedUser] = useState(null);
+  const [selectedUser, setSelectedUser] = useState(null);
 
   useEffect(() => {
     if (username) {
@@ -48,14 +20,30 @@ const [selectedUser, setSelectedUser] = useState(null);
   }, [username]);
 
   useEffect(() => {
+    // when receiving new message
     socket.on("receiveMessage", (data) => {
       setChat((prev) => [...prev, data]);
+
+      // if I am the recipient, mark it as seen immediately
+      if (data.to === username) {
+        socket.emit("messageSeen", { messageId: data.id, from: data.user });
+      }
     });
 
-    socket.on("userTyping", (name) => {
-      setTyping(name);
-      setTimeout(() => setTyping(""), 2000);
+    // update message when seen
+    socket.on("messageSeenUpdate", ({ messageId }) => {
+      setChat((prev) =>
+        prev.map((m) =>
+          m.id === messageId ? { ...m, seen: true } : m
+        )
+      );
     });
+
+    // typing indicators
+    socket.on("typing", ({ from }) => {
+      setTyping(`${from} is typing...`);
+    });
+    socket.on("stopTyping", () => setTyping(""));
 
     socket.on("updateUsers", (users) => {
       setOnlineUsers(users);
@@ -63,22 +51,31 @@ const [selectedUser, setSelectedUser] = useState(null);
 
     return () => {
       socket.off("receiveMessage");
-      socket.off("userTyping");
+      socket.off("messageSeenUpdate");
+      socket.off("typing");
+      socket.off("stopTyping");
       socket.off("updateUsers");
     };
-  }, []);
+  }, [username]);
 
-const sendMessage = (e) => {
-  e.preventDefault();
-  if (message.trim() && selectedUser) {
-    socket.emit("sendMessage", { text: message, to: selectedUser });
-    setMessage("");
-  }
-};
+  const sendMessage = (e) => {
+    e.preventDefault();
+    if (message.trim() && selectedUser) {
+      socket.emit("sendMessage", { text: message, to: selectedUser });
+      setMessage("");
+      socket.emit("stopTyping", { to: selectedUser }); // stop typing when send
+    }
+  };
 
-
+  // notify typing
   const handleTyping = () => {
-    socket.emit("typing", username);
+    if (selectedUser) {
+      socket.emit("typing", { to: selectedUser });
+      // auto stop after delay
+      setTimeout(() => {
+        socket.emit("stopTyping", { to: selectedUser });
+      }, 1500);
+    }
   };
 
   // Ask username first
@@ -114,13 +111,13 @@ const sendMessage = (e) => {
         <div className="flex-1 overflow-y-auto">
           {onlineUsers.length > 0 ? (
             onlineUsers.map((user, i) => (
-            <div
-    key={i}
-    onClick={() => setSelectedUser(user)}
-    className={`p-3 cursor-pointer border-b transition ${
-      selectedUser === user ? "bg-green-200" : "hover:bg-green-50"
-    }`}
-  >
+              <div
+                key={i}
+                onClick={() => setSelectedUser(user)}
+                className={`flex items-center gap-3 p-3 cursor-pointer border-b transition ${
+                  selectedUser === user ? "bg-green-200" : "hover:bg-green-50"
+                }`}
+              >
                 <div className="w-10 h-10 rounded-full bg-green-500 text-white flex items-center justify-center shadow">
                   {user.charAt(0).toUpperCase()}
                 </div>
@@ -140,36 +137,45 @@ const sendMessage = (e) => {
       <div className="flex-1 flex flex-col">
         {/* Header */}
         <div className="p-4 bg-gradient-to-r from-green-500 to-green-600 text-white font-bold text-lg shadow">
-          Chat App – your profile {username}
+          Chat with {selectedUser || "Select a user"} – You: {username}
         </div>
 
         {/* Messages */}
         <div className="flex-1 p-4 overflow-y-auto bg-gray-50">
-          {chat.map((msg, i) => (
-            <motion.div
-              key={i}
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3 }}
-              className={`flex mb-3 ${
-                msg.user === username ? "justify-end" : "justify-start"
-              }`}
-            >
-              <div
-                className={`px-4 py-2 rounded-2xl max-w-xs text-sm shadow relative ${
-                  msg.user === username
-                    ? "bg-green-500 text-white rounded-br-none"
-                    : "bg-white text-gray-800 rounded-bl-none"
+          {chat
+            .filter((m) => m.user === username || m.to === username)
+            .map((msg, i) => (
+              <motion.div
+                key={i}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.3 }}
+                className={`flex mb-3 ${
+                  msg.user === username ? "justify-end" : "justify-start"
                 }`}
               >
-                <div className="font-semibold text-xs mb-1">{msg.user}</div>
-                <div>{msg.text}</div>
-                <div className="flex items-center gap-1 text-xs mt-1 opacity-80 justify-end">
-                  <span>{msg.timestamp}</span>
+                <div
+                  className={`px-4 py-2 rounded-2xl max-w-xs text-sm shadow relative ${
+                    msg.user === username
+                      ? "bg-green-500 text-white rounded-br-none"
+                      : "bg-white text-gray-800 rounded-bl-none"
+                  }`}
+                >
+                  <div className="font-semibold text-xs mb-1">{msg.user}</div>
+                  <div>{msg.text}</div>
+                  <div className="flex items-center gap-1 text-xs mt-1 opacity-80 justify-end">
+                    <span>{msg.timestamp}</span>
+                    {msg.user === username && (
+                      <>
+                        {!msg.delivered && <span>✓</span>}
+                        {msg.delivered && !msg.seen && <span>✓✓</span>}
+                        {msg.seen && <span className="text-blue-400">✓✓</span>}
+                      </>
+                    )}
+                  </div>
                 </div>
-              </div>
-            </motion.div>
-          ))}
+              </motion.div>
+            ))}
 
           {/* Typing animation */}
           {typing && (
@@ -210,4 +216,3 @@ const sendMessage = (e) => {
 };
 
 export default ChatPage;
-
